@@ -1,6 +1,14 @@
 // flexprice image + chart build on Jenkins/Azure (replaces the GitHub Actions publish workflows).
 // kaniko builds the image into ACR; the Helm chart is pushed to ACR as OCI. The deploy
 // itself stays GitOps: run Jenkinsfile (deploy-only) with the APP_VERSION/CHART_VERSION this prints.
+//
+// ACR_REGISTRY is a Jenkins-global env var (Kendralabs/kendrainfra's
+// charts/jenkins values-azure.yaml acrRegistry -> JCasC globalNodeProperties),
+// not declared here. The serviceAccountName + azure.workload.identity/use pod
+// label below are required for kaniko/az to authenticate to ACR at all (the
+// AcrPush-scoped jenkins-acr-push identity + its federated credential already
+// existed in Terraform but had no K8s ServiceAccount object until this was
+// wired 2026-12-03 — see that same infra-repo commit).
 
 pipeline {
     agent {
@@ -8,7 +16,11 @@ pipeline {
             yaml '''
 apiVersion: v1
 kind: Pod
+metadata:
+  labels:
+    azure.workload.identity/use: "true"
 spec:
+  serviceAccountName: jenkins-acr-push
   nodeSelector:
     agentpool: jenkinsagent
   tolerations:
