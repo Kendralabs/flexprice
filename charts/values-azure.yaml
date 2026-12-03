@@ -61,7 +61,7 @@ observability:
   otlpEndpoint: "http://otel-collector.observability:4318"
 
 image:
-  repository: ghcr.io/kendralabs/flexprice
+  repository: kendrakendralabsacr.azurecr.io/flexprice
   pullPolicy: IfNotPresent
   # tag is set at deploy time via --set image.tag=$APP_VERSION
 

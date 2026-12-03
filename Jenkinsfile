@@ -2,15 +2,15 @@
 // controller at kctl.kendralabs.com (see /opt/jenkins-scripts on that host,
 // and jobs/flexprice-azure.groovy for the multibranch job definition).
 //
-// Scope: this pipeline is DEPLOY ONLY. Build/test/lint and image/chart
+// Scope: this pipeline is DEPLOY ONLY. Image/chart build is Jenkinsfile.build (kaniko -> ACR); the lines below describe the old GitHub Actions path and are superseded. Build/test/lint and image/chart
 // publishing for flexprice already happen in GitHub Actions on the upstream
 // repo (github.com/Kendralabs/flexprice):
 //   - .github/workflows/test.yml            -> go test + loglint, every PR/push
 //   - .github/workflows/publish-app-image.yml  -> multi-arch image to
-//       ghcr.io/kendralabs/flexprice, on `v*` tags (Trivy-scanned, signed)
+//       kendrakendralabsacr.azurecr.io/flexprice, on `v*` tags (Trivy-scanned, signed)
 //   - .github/workflows/publish-helm-chart.yml -> chart from
 //       internal/ee/infrastructure/helm/flexprice/ to
-//       oci://ghcr.io/kendralabs/charts/flexprice, on `chart-v*` tags
+//       oci://kendrakendralabsacr.azurecr.io/charts/flexprice, on `chart-v*` tags
 //
 // GITOPS, NOT IMPERATIVE: per the kendra/infra runbooks
 // (docs/runbooks/azure-platform/02-management.md — "Upgrades: ArgoCD-driven
@@ -75,8 +75,8 @@ pipeline {
     }
 
     parameters {
-        string(name: 'APP_VERSION', defaultValue: '', description: 'Image tag already published to ghcr.io/kendralabs/flexprice (e.g. v1.4.2 or a commit sha). Required.')
-        string(name: 'CHART_VERSION', defaultValue: '', description: 'Chart version already published to oci://ghcr.io/kendralabs/charts/flexprice (e.g. chart-v0.3.0). Required.')
+        string(name: 'APP_VERSION', defaultValue: '', description: 'Image tag already published to kendrakendralabsacr.azurecr.io/flexprice (e.g. v1.4.2 or a commit sha). Required.')
+        string(name: 'CHART_VERSION', defaultValue: '', description: 'Chart version already published to oci://kendrakendralabsacr.azurecr.io/charts/flexprice (e.g. chart-v0.3.0). Required.')
         booleanParam(name: 'DRY_RUN', defaultValue: true, description: 'Render the diff against kendra/infra only; do not commit or push.')
     }
 
@@ -119,7 +119,7 @@ pipeline {
         stage('Bump chart/image version') {
             steps {
                 // targetRevision is the published chart version
-                // (oci://ghcr.io/kendralabs/charts/flexprice); image.tag is
+                // (oci://kendrakendralabsacr.azurecr.io/charts/flexprice); image.tag is
                 // set via an inline Helm value override on the same
                 // Application, since Argo's OCI Helm source doesn't read a
                 // repo-local values file for the image tag.
