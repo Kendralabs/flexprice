@@ -1,0 +1,112 @@
+# Azure (AKS) values overlay for the flexprice Helm chart
+# (internal/ee/infrastructure/helm/flexprice/).
+#
+# Deployed via GitOps, not `helm upgrade` from Jenkins — see this repo's
+# Jenkinsfile, which bumps apps/services/customers/flexprice/flexprice.yaml
+# in kendra/infra and lets ArgoCD sync, per
+# infra/docs/runbooks/azure-platform/02-management.md.
+#
+# MUST BE PACKAGED INTO THE CHART before publish for ArgoCD's OCI Helm
+# source to read it as a valueFiles entry (see flexprice.yaml's Application
+# manifest in kendra/infra for the caveat) — confirm
+# .github/workflows/publish-helm-chart.yml includes this file in the
+# packaged chart under internal/ee/infrastructure/helm/flexprice/.
+#
+# Follows the house convention used by kcg/kiam/kaig in the infra repo
+# (see ~/Software/infra/charts/kcg/values-azure.yaml) for the tags and
+# observability blocks.
+#
+# NOT YET WIRED: flexprice depends on Postgres, Kafka, ClickHouse, Redis,
+# and Temporal (see docker-compose.yml). Per the infra repo's product-layer
+# onboarding pattern, flexprice gets a dedicated Redis/ClickHouse/Temporal
+# instance in its own customer-flexprice namespace (see
+# apps/services/customers/flexprice/{redis,clickhouse,temporal}.yaml in
+# Kendralabs/kendrainfra) and a new database on the shared
+# kendra-kendralabs-pg Postgres server — not new Postgres/Redis/ClickHouse
+# infrastructure from scratch. Postgres is Running (confirmed 2026-12-03,
+# this comment previously said Stopped). The Redis/ClickHouse/Temporal
+# Applications above are written but blocked on the customer-product
+# AppProject's StatefulSet whitelist (deliberately not changed as a side
+# effect of onboarding one customer — see those files). The hostnames below
+# are the REAL, confirmed service DNS names those Applications will produce
+# once unblocked, not placeholders — but nothing behind them is reachable
+# until that whitelist change lands and each Application syncs.
+#
+# Kafka has a genuine lower-effort alternative worth deciding on before
+# building Event Hubs/a separate Kafka chart: this chart bundles its own
+# KRaft-mode Kafka subchart (kafka.enabled: true, no Zookeeper, single
+# release) — see internal/ee/infrastructure/helm/flexprice/values.yaml's
+# `kafka:` block. That still deploys a StatefulSet, so it doesn't avoid the
+# whitelist blocker, but it avoids needing any new infra module at all.
+# Left as a FILL-IN (not decided here) since switching from "external Kafka"
+# to "bundle the chart's own" is an architecture choice, not a values fix.
+#
+# Field names below were verified directly against this chart's own
+# values.yaml schema (internal/ee/infrastructure/helm/flexprice/values.yaml)
+# — the previous version of this file used `postgres.database`, which that
+# schema does not read at all (the real key is `postgres.dbname`); that
+# silent no-op is fixed below along with the FILL-INs.
+#
+# Do not deploy with DRY_RUN=false until every FILL-IN below points at a
+# real, running, whitelist-unblocked service.
+
+tags:
+  product: flexprice
+  customer: shared
+  environment: azure-prod
+  cost-center: platform
+
+observability:
+  otelExporter: otlp
+  otlpEndpoint: "http://otel-collector.observability:4318"
+
+image:
+  repository: ghcr.io/kendralabs/flexprice
+  pullPolicy: IfNotPresent
+  # tag is set at deploy time via --set image.tag=$APP_VERSION
+
+postgres:
+  external:
+    enabled: true
+  host: "kendra-kendralabs-pg.postgres.database.azure.com"
+  port: 5432
+  user: "flexprice"
+  # password: set via secrets.existingSecret (key postgres-password), never here.
+  dbname: "flexprice"
+  sslmode: "require"
+
+kafkaConfig:
+  external:
+    enabled: true
+  # FILL IN once Kafka exists (see the comment above: Event Hubs vs. this
+  # chart's own bundled KRaft subchart is still an open decision).
+  brokers:
+    - "<FILL-IN>"
+
+clickhouse:
+  mode: external
+  # customer-flexprice-clickhouse Application (charts/clickhouse in
+  # Kendralabs/kendrainfra) -> Service name "clickhouse", native port 9000
+  # (charts/clickhouse/templates/service.yaml, charts/clickhouse/values.yaml).
+  # Blocked on the StatefulSet whitelist until that Application can sync.
+  address: "clickhouse.customer-flexprice.svc.cluster.local:9000"
+
+redisConfig:
+  external:
+    enabled: true
+  # customer-flexprice-redis Application (charts/redis) -> Service name
+  # "redis", port 6379 (charts/redis/templates/service.yaml,
+  # charts/redis/values.yaml). Same whitelist blocker as clickhouse above.
+  host: "redis.customer-flexprice.svc.cluster.local"
+  port: 6379
+
+temporalConfig:
+  external:
+    enabled: true
+  # customer-flexprice-temporal Application (charts/temporal, releaseName
+  # "temporal") -> Service name "temporal-frontend", port 7233 — confirmed
+  # via `helm template` against charts/temporal/values-azure-flexprice.yaml,
+  # matching core-temporal's own "temporal-frontend.core:7233" convention.
+  # Same whitelist blocker (the upstream Temporal chart also deploys
+  # StatefulSets).
+  address: "temporal-frontend.customer-flexprice.svc.cluster.local:7233"
