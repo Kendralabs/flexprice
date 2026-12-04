@@ -10,6 +10,8 @@
 // existed in Terraform but had no K8s ServiceAccount object until this was
 // wired 2026-12-03 — see that same infra-repo commit).
 
+// Parameters are only registered after the first run, so params.* are null then; defaults are applied inline.
+
 pipeline {
     agent {
         kubernetes {
@@ -61,7 +63,7 @@ spec:
         stage('Checkout') {
             steps {
                 checkout([$class: 'GitSCM',
-                    branches: [[name: params.GIT_REF]],
+                    branches: [[name: params.GIT_REF ?: 'main']],
                     userRemoteConfigs: scm.userRemoteConfigs])
                 script {
                     env.GIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
@@ -97,7 +99,7 @@ spec:
         }
 
         stage('Push chart') {
-            when { expression { params.PUSH_CHART } }
+            when { expression { params.PUSH_CHART != false } }
             steps {
                 container('azcli') {
                     sh 'az acr login --name "${ACR_REGISTRY%%.*}" --expose-token --output tsv --query accessToken > .acr-token'
