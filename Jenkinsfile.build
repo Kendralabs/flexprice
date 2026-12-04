@@ -1,0 +1,125 @@
+// flexprice image + chart build on Jenkins/Azure (replaces the GitHub Actions publish workflows).
+// kaniko builds the image into ACR; the Helm chart is pushed to ACR as OCI. The deploy
+// itself stays GitOps: run Jenkinsfile (deploy-only) with the APP_VERSION/CHART_VERSION this prints.
+//
+// ACR_REGISTRY is a Jenkins-global env var (Kendralabs/kendrainfra's
+// charts/jenkins values-azure.yaml acrRegistry -> JCasC globalNodeProperties),
+// not declared here. The serviceAccountName + azure.workload.identity/use pod
+// label below are required for kaniko/az to authenticate to ACR at all (the
+// AcrPush-scoped jenkins-acr-push identity + its federated credential already
+// existed in Terraform but had no K8s ServiceAccount object until this was
+// wired 2026-12-03 — see that same infra-repo commit).
+
+pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  serviceAccountName: jenkins-acr-push
+  nodeSelector:
+    agentpool: jenkinsagent
+  tolerations:
+    - key: "ci"
+      operator: "Equal"
+      value: "true"
+      effect: "NoSchedule"
+  containers:
+  - name: kaniko
+    image: gcr.io/kaniko-project/executor:debug
+    command: ['/busybox/cat']
+    tty: true
+  - name: azcli
+    image: mcr.microsoft.com/azure-cli:2.67.0
+    command: ['cat']
+    tty: true
+  - name: helm
+    image: alpine/helm:3.16.4
+    command: ['cat']
+    tty: true
+'''.stripIndent()
+        }
+    }
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '40', daysToKeepStr: '60'))
+    }
+
+    parameters {
+        string(name: 'GIT_REF', defaultValue: 'main', description: 'Branch or tag to build (e.g. main or v2.1.52).')
+        string(name: 'APP_VERSION', defaultValue: '', description: 'Image tag. Empty = git describe of GIT_REF.')
+        booleanParam(name: 'PUSH_CHART', defaultValue: true, description: 'Also push the Helm chart to ACR (oci://<acr>/charts/flexprice).')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout([$class: 'GitSCM',
+                    branches: [[name: params.GIT_REF]],
+                    userRemoteConfigs: scm.userRemoteConfigs])
+                script {
+                    env.GIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    env.APP_TAG = params.APP_VERSION ?: sh(script: 'git describe --tags --always', returnStdout: true).trim()
+                }
+            }
+        }
+
+        stage('Build & push image') {
+            steps {
+                container('kaniko') {
+                    sh '''
+                        /kaniko/executor \
+                          --context=. --dockerfile=Dockerfile \
+                          --build-arg=VERSION="${APP_TAG}" --build-arg=GIT_SHA="${GIT_SHA}" \
+                          --destination="${ACR_REGISTRY}/flexprice:${APP_TAG}" \
+                          --destination="${ACR_REGISTRY}/flexprice:${GIT_SHA}"
+                    '''
+                }
+            }
+        }
+
+        stage('Resolve digest') {
+            steps {
+                container('azcli') {
+                    script {
+                        env.IMAGE_DIGEST = sh(
+                            script: 'az acr repository show --image "${ACR_REGISTRY}/flexprice:${APP_TAG}" --query digest -o tsv',
+                            returnStdout: true).trim()
+                    }
+                }
+            }
+        }
+
+        stage('Push chart') {
+            when { expression { params.PUSH_CHART } }
+            steps {
+                container('azcli') {
+                    sh 'az acr login --name "${ACR_REGISTRY%%.*}" --expose-token --output tsv --query accessToken > .acr-token'
+                }
+                container('helm') {
+                    sh '''
+                        CHART_DIR=internal/ee/infrastructure/helm/flexprice
+                        CHART_VERSION=$(awk '/^version:/ {print $2}' "${CHART_DIR}/Chart.yaml")
+                        helm registry login "${ACR_REGISTRY}" --username 00000000-0000-0000-0000-000000000000 --password-stdin < .acr-token
+                        helm package "${CHART_DIR}" --destination .chart-out
+                        helm push ".chart-out/flexprice-${CHART_VERSION}.tgz" "oci://${ACR_REGISTRY}/charts"
+                        echo "CHART_VERSION=${CHART_VERSION}"
+                    '''
+                }
+            }
+            post { always { sh 'rm -f .acr-token' } }
+        }
+    }
+
+    post {
+        success {
+            echo "image: ${env.ACR_REGISTRY}/flexprice:${env.APP_TAG}@${env.IMAGE_DIGEST}"
+        }
+    }
+}
