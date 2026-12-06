@@ -91,7 +91,10 @@ spec:
                 container('azcli') {
                     script {
                         env.IMAGE_DIGEST = sh(
-                            script: 'az acr repository show --image "${ACR_REGISTRY}/flexprice:${APP_TAG}" --query digest -o tsv',
+                            script: '''
+                                az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")" --output none
+                                az acr repository show --name "${ACR_REGISTRY%%.*}" --image "flexprice:${APP_TAG}" --query digest -o tsv
+                            ''',
                             returnStdout: true).trim()
                     }
                 }
@@ -102,7 +105,10 @@ spec:
             when { expression { params.PUSH_CHART != false } }
             steps {
                 container('azcli') {
-                    sh 'az acr login --name "${ACR_REGISTRY%%.*}" --expose-token --output tsv --query accessToken > .acr-token'
+                    sh '''
+                        az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")" --output none
+                        az acr login --name "${ACR_REGISTRY%%.*}" --expose-token --output tsv --query accessToken > .acr-token
+                    '''
                 }
                 container('helm') {
                     sh '''
