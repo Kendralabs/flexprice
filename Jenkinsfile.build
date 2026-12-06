@@ -118,6 +118,8 @@ spec:
                         CHART_DIR=internal/ee/infrastructure/helm/flexprice
                         CHART_VERSION=$(awk '/^version:/ {print $2}' "${CHART_DIR}/Chart.yaml")
                         helm registry login "${ACR_REGISTRY}" --username 00000000-0000-0000-0000-000000000000 --password-stdin < .acr-token
+                        helm repo add bitnami https://charts.bitnami.com/bitnami
+                        helm repo add temporal https://go.temporal.io/helm-charts
                         helm dependency build "${CHART_DIR}"
                         helm package "${CHART_DIR}" --destination .chart-out
                         helm push ".chart-out/flexprice-${CHART_VERSION}.tgz" "oci://${ACR_REGISTRY}/charts"
