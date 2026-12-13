@@ -65,6 +65,11 @@ image:
   pullPolicy: IfNotPresent
   # tag is set at deploy time via --set image.tag=$APP_VERSION
 
+# Credentials live in a Secret created out-of-band in the release namespace.
+# Required keys: postgres-password, clickhouse-password, auth-secret, encryption-key.
+secrets:
+  existingSecret: flexprice-secrets
+
 postgres:
   external:
     enabled: true
